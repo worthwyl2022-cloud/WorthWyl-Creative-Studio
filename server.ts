@@ -148,14 +148,16 @@ Respond strictly with valid JSON with this exact structure:
 }`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: "gemini-3.1-flash-lite",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
+        maxOutputTokens: 8192,
+        temperature: 0.85,
       },
     });
 
-    const parsed = parseModelJson(response.text || "{}", {
+    let parsed = parseModelJson(response.text || "{}", {
       chapterNumber: chapterIndex,
       title: `Chapter ${chapterIndex}`,
       content: response.text || "Draft generated.",
@@ -165,11 +167,59 @@ Respond strictly with valid JSON with this exact structure:
       wordCount: 2000,
     });
 
-    // Accurately compute word count from prose content
-    if (parsed.content) {
-      const realWordCount = parsed.content.split(/\s+/).filter(Boolean).length;
-      parsed.wordCount = Math.max(realWordCount, parsed.wordCount || 2000);
+    let realWordCount = parsed.content ? parsed.content.split(/\s+/).filter(Boolean).length : 0;
+
+    // Expansion Loop if word count is below target (e.g. 2000 words)
+    let safetyCounter = 0;
+    while (realWordCount < targetWordCount && safetyCounter < 2) {
+      safetyCounter++;
+      const neededWords = targetWordCount - realWordCount;
+      const expansionPrompt = `You are continuing Chapter ${chapterIndex} ("${parsed.title}") for the novel "${novelTitle}".
+The chapter currently has ${realWordCount} words, but the author requires at least ${targetWordCount} words total (need about ${neededWords} more words).
+[CURRENT CHAPTER CONTENT SO FAR]
+${parsed.content}
+
+[EXPANSION INSTRUCTIONS]
+1. Write the immediate continuation of this chapter without repeating or summarizing.
+2. Expand the scene with deeper dialogue, internal reflection, sensory worldbuilding, and narrative tension.
+3. Add at least 800 - 1,200 additional words of rich prose.
+4. Output strictly valid JSON with the updated full chapter content and summary:
+{
+  "chapterNumber": ${chapterIndex},
+  "title": "${parsed.title}",
+  "content": "[FULL EXPANDED CHAPTER PROSE COMBINING PREVIOUS CONTENT AND NEW CONTINUATION IN CLEAN MARKDOWN PARAGRAPHS...]",
+  "summary": "${parsed.summary}",
+  "charactersIntroducedOrEvolved": ${JSON.stringify(parsed.charactersIntroducedOrEvolved || [])},
+  "openThreadsCreatedOrAdvanced": ${JSON.stringify(parsed.openThreadsCreatedOrAdvanced || [])},
+  "wordCount": ${targetWordCount}
+}`;
+
+      try {
+        const expansionResponse = await ai.models.generateContent({
+          model: "gemini-3.1-flash-lite",
+          contents: expansionPrompt,
+          config: {
+            responseMimeType: "application/json",
+            maxOutputTokens: 8192,
+            temperature: 0.85,
+          },
+        });
+
+        const expandedParsed = parseModelJson(expansionResponse.text || "{}", parsed);
+        if (expandedParsed.content && expandedParsed.content.length > parsed.content.length) {
+          parsed = expandedParsed;
+          realWordCount = parsed.content.split(/\s+/).filter(Boolean).length;
+        } else {
+          break;
+        }
+      } catch (expErr) {
+        console.warn("Expansion iteration note:", expErr);
+        break;
+      }
     }
+
+    // Accurately compute word count from prose content
+    parsed.wordCount = Math.max(realWordCount, parsed.wordCount || targetWordCount);
 
     res.json({ success: true, chapter: parsed });
   } catch (error: any) {
@@ -244,7 +294,7 @@ Return strictly valid JSON with this schema:
 }`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: "gemini-3.1-flash-lite",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
@@ -381,7 +431,7 @@ Return strictly valid JSON with this format:
     }
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: "gemini-3.1-flash-lite",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
@@ -459,7 +509,7 @@ Return strictly valid JSON with this format:
 }`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: "gemini-3.1-flash-lite",
       contents: prompt,
       config: {
         responseMimeType: "application/json",
